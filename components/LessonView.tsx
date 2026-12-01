@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -33,6 +33,12 @@ function LessonContent({ lessonId }: { lessonId: string }) {
     progressReady,
   } = useApp();
 
+  const [quizStarted, setQuizStarted] = useState(false);
+  const [misses, setMisses] = useState(0);
+  const questionTitle = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (quizStarted) questionTitle.current?.focus();
+  }, [quizStarted]);
   const [continuing, setContinuing] = useState(false);
   const [choices, setChoices] = useState<(number | undefined)[]>([]);
   const [graded, setGraded] = useState<Record<number, boolean>>({});
@@ -149,6 +155,7 @@ function LessonContent({ lessonId }: { lessonId: string }) {
         </div>
       ) : (
         <div className="mt-8 space-y-5">
+          {!quizStarted && <>
           <section className="rounded-3xl bg-navy px-5 py-4 text-raised">
             <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-raised">
               What you&apos;ll learn
@@ -210,24 +217,40 @@ function LessonContent({ lessonId }: { lessonId: string }) {
             </section>
           )}
 
-          {quiz && <section className="rounded-3xl border border-line bg-raised p-5">
-            <p className="text-xs font-semibold uppercase tracking-wide" aria-live="polite">{lesson.title} · Question {step+1} of {quiz.questions.length}</p>
-            <h2 className="mt-2 font-display text-2xl">Your turn</h2>
-            {status === "completed" && <p className="mt-2 text-sm">Just reviewing? Your lesson credit is already saved.</p>}
-            <p className="mt-4 border-l-4 border-gold pl-3">{quiz.note}</p>
+          {quiz && <div className="quiz-start">
+            <h2>Ready for a quick quiz?</h2>
+            <p>{quiz.questions.length} questions about {lesson.title.toLowerCase()}. No timer. Try again if you miss one.</p>
+            <button type="button" className={primaryButton+" mt-4"} onClick={()=>setQuizStarted(true)}>Start quiz →</button>
+          </div>}
+          </>}
+          {quiz && quizStarted && <section className="lesson-quiz" aria-label="Lesson quiz">
+            <div className="quiz-topline">
+              <span className="quiz-paper-label">LESSON CHECK</span>
+              <button type="button" className="quiz-notes" onClick={()=>setQuizStarted(false)}>Look at my notes</button>
+            </div>
+            <h2 ref={questionTitle} tabIndex={-1} className="mt-4 text-2xl">{lesson.title}: quick quiz</h2>
+            <p className="mt-3" aria-live="polite">Question {step+1} of {quiz.questions.length} · {Object.values(graded).filter(Boolean).length} answered correctly</p>
+            <progress className="quiz-meter" aria-label="Correct answers" max={quiz.questions.length} value={Object.values(graded).filter(Boolean).length}/>
+            {status === "completed" && <p className="mt-2 text-sm">Review round — your lesson credit is already saved.</p>}
+            <p className="quiz-hint">Remember: {quiz.note}</p>
             {quiz.questions.map((q,i)=>i !== step ? null : <fieldset key={q.prompt} className="mt-5" disabled={saving || continuing}>
-              <legend className="font-semibold">{q.prompt}</legend>
-              {q.options.map((option,j)=><label key={option} className="mt-2 flex items-center gap-3 rounded-xl border border-line p-3">
-                <input type="radio" disabled={graded[i]} name={lesson.id+"-q"+i} checked={choices[i]===j} onChange={()=>{setChoices(old=>{const updated=old.slice();updated[i]=j;return updated;});setGraded(old=>({...old,[i]:false}));}}/>{option}
+              <legend className="quiz-question">{q.prompt}</legend>
+              <div className="quiz-answers">
+              {q.options.map((option,j)=><label key={option} className={"quiz-answer"+(choices[i]===j?" quiz-selected":"")+(graded[i] && choices[i]===j?" quiz-correct":"")}>
+                <input type="radio" disabled={graded[i]} name={lesson.id+"-q"+i} checked={choices[i]===j} onChange={()=>{setChoices(old=>{const updated=old.slice();updated[i]=j;return updated;});}}/>
+                <span className="quiz-letter" aria-hidden="true">{String.fromCharCode(65+j)}</span>
+                <span>{option}</span>
+                {choices[i]===j && <span className="quiz-picked" aria-hidden="true">{graded[i]?"✓":"←"}</span>}
               </label>)}
-              {!graded[i] && <button type="button" className={primaryButton+" mt-3"} disabled={choices[i]===undefined} onClick={()=>{
+              </div>
+              {!graded[i] && <button type="button" className={primaryButton+" mt-5 w-full"} disabled={choices[i]===undefined} onClick={()=>{
                 if(choices[i]===q.answer){setGraded(old=>({...old,[i]:true}));celebration.current?.showModal();}
-                else {setRetryIndex(i);popup.current?.showModal();}
-              }}>Check answer</button>}
-              {graded[i] && <p role="status" className="mt-2 text-sm">That’s right. {q.why}</p>}
-              {graded[i] && i+1<quiz.questions.length && <button type="button" className={primaryButton+" mt-3"} onClick={()=>setStep(i+1)}>Next question →</button>}
+                else {setMisses(old=>old+1);setRetryIndex(i);popup.current?.showModal();}
+              }}>{choices[i]===undefined?"Pick an answer first":"Check my answer"}</button>}
+              {graded[i] && <div role="status" className="quiz-explanation"><strong>Yep, that’s it.</strong><p>{q.why}</p></div>}
+              {graded[i] && i+1<quiz.questions.length && <button type="button" className={primaryButton+" mt-3 w-full"} onClick={()=>setStep(i+1)}>Next question →</button>}
             </fieldset>)}
-            <p role="status" className="mt-2 text-sm">{passed ? "Both correct." : ""}</p>
+            {passed && <div className="quiz-finish" role="status"><h3>Quiz done! ✓</h3><p>{quiz.questions.length} / {quiz.questions.length} correct{misses>0 ? `, with ${misses} ${misses===1?"retry":"retries"}.` : " on the first try."}</p><p>{status === "completed"?"Nice refresher. Your progress stays the same.":"Hit Complete below to save this lesson and move on."}</p></div>}
             <dialog ref={celebration} aria-labelledby="success-title" aria-describedby="success-note" className="fixed inset-0 m-auto max-h-[90dvh] w-[min(90vw,24rem)] overflow-auto rounded-3xl border-2 border-line bg-paper p-5 text-center text-ink backdrop:bg-black/60">
               <Image src="/quiz-good-job.png" alt="Great job! You rock!" unoptimized width={720} height={404} className="h-auto w-full rounded-xl" />
               <h3 id="success-title" className="mt-3 font-display text-2xl">Good job!</h3>
@@ -235,13 +258,13 @@ function LessonContent({ lessonId }: { lessonId: string }) {
               <button type="button" className={primaryButton} onClick={()=>{
                 celebration.current?.close();
                 if(step+1<quiz.questions.length) setStep(step+1);
-              }}>{step+1<quiz.questions.length ? "Next question →" : "Back to lesson"}</button>
+              }}>{step+1<quiz.questions.length ? "Next question →" : "See quiz result"}</button>
             </dialog>
             <dialog ref={popup} aria-labelledby="retry-title" aria-describedby="retry-hint" className="fixed inset-0 m-auto max-h-[90dvh] w-[min(90vw,22rem)] overflow-auto rounded-3xl border-2 border-line bg-paper p-5 text-center text-ink backdrop:bg-black/60">
               <Image src="/quiz-reaction.png" alt="" unoptimized width={335} height={597} className="mx-auto h-48 w-auto rounded-xl" />
               <h3 id="retry-title" className="mt-3 font-display text-2xl">Try again</h3>
               <p id="retry-hint" className="my-3 text-sm">Question {retryIndex+1}: {quiz.questions[retryIndex].why}</p>
-              <button type="button" className={primaryButton} onClick={()=>popup.current?.close()}>Back to the question</button>
+              <button type="button" className={primaryButton} onClick={()=>{popup.current?.close();setChoices(old=>{const updated=old.slice();updated[retryIndex]=undefined;return updated;});}}>Back to the question</button>
             </dialog>
           </section>}
           {saveError && <p role="alert">{saveError}</p>}
